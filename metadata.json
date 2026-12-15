@@ -1,0 +1,6 @@
+{
+  "name": "Secret Santa Stocking Stuffer Matcher",
+  "description": "A cozy 3D mantel and micro-gifting organizer for thoughtful Secret Santa stocking stuffers under $5, $10, $15, or $20.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

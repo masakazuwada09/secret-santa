@@ -1,0 +1,372 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidBudget(cap) {
+      return cap is number && cap >= 1 && cap <= 500;
+    }
+
+    function isValidKnitStyle(style) {
+      return style is string && (style == 'cable' || style == 'fair-isle' || style == 'stripe' || style == 'ribbed');
+    }
+
+    function isValidHobbies(listVal, maxItems) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 60));
+    }
+
+    function isValidPrompts(listVal) {
+      return listVal is list
+        && listVal.size() <= 12
+        && (
+          listVal.size() == 0
+          || (
+            listVal[0] is map
+            && listVal[0].keys().hasAll(['id', 'prompt', 'answer'])
+            && listVal[0].id is string
+            && listVal[0].id.size() <= 64
+            && listVal[0].prompt is string
+            && listVal[0].prompt.size() <= 120
+            && listVal[0].answer is string
+            && listVal[0].answer.size() <= 240
+          )
+        );
+    }
+
+    function isValidVisitorStats(data) {
+      return data.keys().hasAll(['count', 'updatedAt'])
+        && data.keys().hasOnly(['count', 'updatedAt'])
+        && data.count is int
+        && data.count >= 1
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'photoUrl',
+          'ageOrVibe',
+          'hobbies',
+          'budgetCap',
+          'monogram',
+          'knitStyle',
+          'primaryColor',
+          'accentColor',
+          'cuffColor',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoUrl',
+          'ageOrVibe',
+          'hobbies',
+          'budgetCap',
+          'monogram',
+          'knitStyle',
+          'primaryColor',
+          'accentColor',
+          'cuffColor',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 60
+        && data.photoUrl is string
+        && data.photoUrl.size() <= 500
+        && data.ageOrVibe is string
+        && data.ageOrVibe.size() >= 1
+        && data.ageOrVibe.size() <= 120
+        && isValidHobbies(data.hobbies, 5)
+        && isValidBudget(data.budgetCap)
+        && data.monogram is string
+        && data.monogram.size() >= 1
+        && data.monogram.size() <= 2
+        && isValidKnitStyle(data.knitStyle)
+        && isHexColor(data.primaryColor)
+        && isHexColor(data.accentColor)
+        && isHexColor(data.cuffColor)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStocking(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'name',
+          'isYou',
+          'budgetCap',
+          'ageOrVibe',
+          'hobbies',
+          'monogram',
+          'knitStyle',
+          'primaryColor',
+          'accentColor',
+          'cuffColor',
+          'vibePrompts',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'name',
+          'isYou',
+          'budgetCap',
+          'ageOrVibe',
+          'hobbies',
+          'monogram',
+          'knitStyle',
+          'primaryColor',
+          'accentColor',
+          'cuffColor',
+          'vibePrompts',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.isYou is bool
+        && isValidBudget(data.budgetCap)
+        && data.ageOrVibe is string
+        && data.ageOrVibe.size() >= 1
+        && data.ageOrVibe.size() <= 120
+        && isValidHobbies(data.hobbies, 5)
+        && data.monogram is string
+        && data.monogram.size() >= 1
+        && data.monogram.size() <= 2
+        && isValidKnitStyle(data.knitStyle)
+        && isHexColor(data.primaryColor)
+        && isHexColor(data.accentColor)
+        && isHexColor(data.cuffColor)
+        && isValidPrompts(data.vibePrompts)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStockingIdea(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'recipientId',
+          'title',
+          'estimatedPrice',
+          'category',
+          'vibeTag',
+          'addedBy',
+          'isSecretIdea',
+          'secretNote',
+          'claimedBy',
+          'bought',
+          'searchQuery',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'recipientId',
+          'title',
+          'estimatedPrice',
+          'category',
+          'vibeTag',
+          'addedBy',
+          'isSecretIdea',
+          'secretNote',
+          'claimedBy',
+          'bought',
+          'searchQuery',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && isValidId(data.recipientId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.estimatedPrice is number
+        && data.estimatedPrice > 0
+        && data.estimatedPrice <= 500
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 40
+        && data.vibeTag is string
+        && data.vibeTag.size() <= 220
+        && data.addedBy is string
+        && data.addedBy.size() >= 1
+        && data.addedBy.size() <= 60
+        && data.isSecretIdea is bool
+        && data.secretNote is string
+        && data.secretNote.size() <= 300
+        && data.claimedBy is string
+        && (data.claimedBy == '' || data.claimedBy == 'You' || data.claimedBy == 'Another Elf')
+        && data.bought is bool
+        && data.searchQuery is string
+        && data.searchQuery.size() <= 140
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /siteStats/{statsId} {
+      allow get: if isValidId(statsId) && statsId == 'visitors';
+
+      allow create: if isValidId(statsId)
+        && statsId == 'visitors'
+        && isValidVisitorStats(incoming())
+        && incoming().count == 1
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(statsId)
+        && statsId == 'visitors'
+        && isValidVisitorStats(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAt'])
+        && incoming().count == existing().count + 1
+        && incoming().updatedAt == request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'photoUrl',
+          'ageOrVibe',
+          'hobbies',
+          'budgetCap',
+          'monogram',
+          'knitStyle',
+          'primaryColor',
+          'accentColor',
+          'cuffColor',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /stockings/{stockingId} {
+        allow get: if isValidId(userId) && isValidId(stockingId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(stockingId)
+          && isOwner(userId)
+          && isValidStocking(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(stockingId)
+          && isOwner(userId)
+          && isValidStocking(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().isYou == existing().isYou
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'budgetCap',
+              'ageOrVibe',
+              'hobbies',
+              'monogram',
+              'knitStyle',
+              'primaryColor',
+              'accentColor',
+              'cuffColor',
+              'updatedAt'
+            ])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'vibePrompts',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(userId) && isValidId(stockingId) && isOwner(userId);
+      }
+
+      match /ideas/{ideaId} {
+        allow get: if isValidId(userId) && isValidId(ideaId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(ideaId)
+          && isOwner(userId)
+          && isValidStockingIdea(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId)/stockings/$(incoming().recipientId));
+
+        allow update: if isValidId(userId)
+          && isValidId(ideaId)
+          && isOwner(userId)
+          && isValidStockingIdea(incoming(), userId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().recipientId == existing().recipientId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'claimedBy',
+            'bought',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(ideaId) && isOwner(userId);
+      }
+    }
+  }
+}

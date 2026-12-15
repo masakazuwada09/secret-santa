@@ -1,0 +1,312 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user account and stocking organizer profile.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile avatar URL",
+          "maxLength": 500
+        },
+        "ageOrVibe": {
+          "type": "string",
+          "description": "Personal age or cozy gifting vibe",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "hobbies": {
+          "type": "array",
+          "description": "Up to 5 personal hobbies"
+        },
+        "budgetCap": {
+          "type": "number",
+          "description": "Target stuffer budget cap in USD",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "monogram": {
+          "type": "string",
+          "description": "1-2 character stocking cuff monogram",
+          "minLength": 1,
+          "maxLength": 2
+        },
+        "knitStyle": {
+          "type": "string",
+          "description": "Procedural 3D knit pattern",
+          "enum": ["cable", "fair-isle", "stripe", "ribbed"]
+        },
+        "primaryColor": {
+          "type": "string",
+          "description": "Primary hex yarn color",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "accentColor": {
+          "type": "string",
+          "description": "Accent hex yarn color",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "cuffColor": {
+          "type": "string",
+          "description": "Sherpa cuff hex color",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoUrl",
+        "ageOrVibe",
+        "hobbies",
+        "budgetCap",
+        "monogram",
+        "knitStyle",
+        "primaryColor",
+        "accentColor",
+        "cuffColor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Stocking": {
+      "title": "Stocking",
+      "description": "A recipient knit stocking on the user's mantel.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Owner Firebase UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Recipient name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "isYou": {
+          "type": "boolean",
+          "description": "True if this stocking belongs to the signed-in user"
+        },
+        "budgetCap": {
+          "type": "number",
+          "description": "Target stuffer budget cap",
+          "enum": [5, 10, 15, 20]
+        },
+        "ageOrVibe": {
+          "type": "string",
+          "description": "Recipient age or aesthetic vibe",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "hobbies": {
+          "type": "array",
+          "description": "Up to 5 hobbies"
+        },
+        "monogram": {
+          "type": "string",
+          "description": "1-2 letter medallion monogram",
+          "minLength": 1,
+          "maxLength": 2
+        },
+        "knitStyle": {
+          "type": "string",
+          "description": "3D knit pattern",
+          "enum": ["cable", "fair-isle", "stripe", "ribbed"]
+        },
+        "primaryColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "accentColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "cuffColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "vibePrompts": {
+          "type": "array",
+          "description": "Bounded list of playful micro-prompt Q&A entries"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "name",
+        "isYou",
+        "budgetCap",
+        "ageOrVibe",
+        "hobbies",
+        "monogram",
+        "knitStyle",
+        "primaryColor",
+        "accentColor",
+        "cuffColor",
+        "vibePrompts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockingIdea": {
+      "title": "StockingIdea",
+      "description": "A stocking stuffer idea assigned to a recipient stocking.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "estimatedPrice": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "vibeTag": {
+          "type": "string",
+          "maxLength": 220
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "isSecretIdea": {
+          "type": "boolean"
+        },
+        "secretNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "claimedBy": {
+          "type": "string",
+          "description": "Claim status ('You', 'Another Elf', or empty string when unclaimed)"
+        },
+        "bought": {
+          "type": "boolean"
+        },
+        "searchQuery": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "recipientId",
+        "title",
+        "estimatedPrice",
+        "category",
+        "vibeTag",
+        "addedBy",
+        "isSecretIdea",
+        "secretNote",
+        "claimedBy",
+        "bought",
+        "searchQuery",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SiteVisitorStats": {
+      "title": "SiteVisitorStats",
+      "description": "Aggregate public visitor counter for the landing page.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "description": "Total cumulative visitor count"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest recorded visit"
+        }
+      },
+      "required": ["count", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Owner-only user account profile document containing PII (email) and stocking preferences."
+    },
+    "/users/{userId}/stockings/{stockingId}": {
+      "schema": { "$ref": "#/entities/Stocking" },
+      "description": "Stocking recipient profiles owned by the authenticated user."
+    },
+    "/users/{userId}/ideas/{ideaId}": {
+      "schema": { "$ref": "#/entities/StockingIdea" },
+      "description": "Stocking stuffer gift ideas belonging to a stocking owned by the authenticated user."
+    },
+    "/siteStats/{statsId}": {
+      "schema": { "$ref": "#/entities/SiteVisitorStats" },
+      "description": "Public aggregate visitor counter document (/siteStats/visitors) with no PII."
+    }
+  }
+}
