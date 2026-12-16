@@ -24,6 +24,11 @@ import {
 } from 'lucide-react';
 import { BUDGET_PRESETS, BudgetCap, KnitStyle } from '../types';
 import { KNIT_STYLES, KNIT_SWATCHES } from '../data/defaultData';
+import {
+  applyDeterministicJitter,
+  resolveDefaultLocationForBrowser,
+  WORLD_CITY_PRESETS,
+} from '../data/worldLocations';
 import { AccountProfileInput } from '../firebase';
 import {
   createLandingStockingScene,
@@ -258,6 +263,15 @@ export const AccountOnboardingStepper: React.FC<AccountOnboardingStepperProps> =
   const [primaryColor, setPrimaryColor] = useState<string>(KNIT_SWATCHES[0].primary);
   const [accentColor, setAccentColor] = useState<string>(KNIT_SWATCHES[0].accent);
 
+  const [defaultLoc] = useState(() =>
+    resolveDefaultLocationForBrowser(email || defaultDisplayName || 'elf')
+  );
+  const [selectedLocation, setSelectedLocation] = useState<{
+    locationLabel: string;
+    lat: number;
+    lng: number;
+  }>(defaultLoc);
+
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -400,8 +414,8 @@ export const AccountOnboardingStepper: React.FC<AccountOnboardingStepperProps> =
     setStep((s) => Math.max(1, s - 1));
   };
 
-  const handleFinish = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateAccountClick = async () => {
+    if (step !== STEPS.length || saving) return;
     if (!validateCurrentStep()) return;
 
     setSaving(true);
@@ -418,6 +432,9 @@ export const AccountOnboardingStepper: React.FC<AccountOnboardingStepperProps> =
         knitStyle,
         primaryColor,
         accentColor,
+        locationLabel: selectedLocation.locationLabel,
+        lat: selectedLocation.lat,
+        lng: selectedLocation.lng,
       });
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to create your account right now.');
@@ -518,7 +535,7 @@ export const AccountOnboardingStepper: React.FC<AccountOnboardingStepperProps> =
         {/* Left: Question Stepper */}
         <section className="lg:col-span-7 flex flex-col justify-center px-5 sm:px-10 lg:px-12 py-10 lg:py-12">
           <form
-            onSubmit={handleFinish}
+            onSubmit={(e) => e.preventDefault()}
             className="w-full max-w-2xl mx-auto space-y-7"
           >
             <div className="space-y-2">
@@ -650,6 +667,53 @@ export const AccountOnboardingStepper: React.FC<AccountOnboardingStepperProps> =
                       className="w-full px-4 py-3 text-base font-mono-tabular uppercase text-center rounded-xl bg-[#faf6ed] border border-[#cfc2ab] text-[#16241c] focus:outline-none focus:border-[#1b4332]"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#3b473e] mb-1.5">
+                    City / Region on the World Stockings Map
+                  </label>
+                  <select
+                    value={selectedLocation.locationLabel}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === defaultLoc.locationLabel) {
+                        setSelectedLocation(defaultLoc);
+                        return;
+                      }
+                      const preset = WORLD_CITY_PRESETS.find((c) => c.label === val);
+                      if (preset) {
+                        const jittered = applyDeterministicJitter(
+                          preset.lat,
+                          preset.lng,
+                          email || displayName || 'elf'
+                        );
+                        setSelectedLocation({
+                          locationLabel: preset.label,
+                          lat: jittered.lat,
+                          lng: jittered.lng,
+                        });
+                      }
+                    }}
+                    className="w-full px-4 py-3 text-sm rounded-xl bg-[#faf6ed] border border-[#cfc2ab] text-[#16241c] focus:outline-none focus:border-[#1b4332]"
+                  >
+                    {!WORLD_CITY_PRESETS.some(
+                      (c) => c.label === defaultLoc.locationLabel
+                    ) && (
+                      <option value={defaultLoc.locationLabel}>
+                        {defaultLoc.locationLabel} (Detected)
+                      </option>
+                    )}
+                    {WORLD_CITY_PRESETS.map((city) => (
+                      <option key={city.label} value={city.label}>
+                        {city.label}
+                        {city.label === defaultLoc.locationLabel ? ' (Detected)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-[#5c685f] mt-1">
+                    Only your approximate city is pinned on the shared Holiday Globe—never an exact address.
+                  </p>
                 </div>
               </div>
             )}
@@ -1050,6 +1114,7 @@ export const AccountOnboardingStepper: React.FC<AccountOnboardingStepperProps> =
 
               {step < STEPS.length ? (
                 <button
+                  key="continue-step-btn"
                   type="button"
                   onClick={handleNext}
                   className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-semibold bg-[#9b2226] text-[#faf5eb] hover:bg-[#7f1d1d] transition-colors cursor-pointer ml-auto"
@@ -1059,8 +1124,10 @@ export const AccountOnboardingStepper: React.FC<AccountOnboardingStepperProps> =
                 </button>
               ) : (
                 <button
-                  type="submit"
+                  key="create-account-btn"
+                  type="button"
                   disabled={saving}
+                  onClick={() => void handleCreateAccountClick()}
                   className="inline-flex items-center gap-2 px-6 py-3 rounded-xl text-xs font-semibold bg-[#1b4332] text-[#faf5eb] hover:bg-[#143326] disabled:opacity-60 transition-colors cursor-pointer ml-auto"
                 >
                   <Sparkles className="w-3.5 h-3.5" />

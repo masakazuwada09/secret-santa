@@ -15,11 +15,13 @@ interface AiGeneratorPanelProps {
     recipientId: string,
     suggestion: AiSuggestion
   ) => void;
+  compact?: boolean;
 }
 
 export const AiGeneratorPanel: React.FC<AiGeneratorPanelProps> = ({
   participant,
   onAddSuggestionToStocking,
+  compact = false,
 }) => {
   const [ageOrVibe, setAgeOrVibe] = useState(participant.ageOrVibe);
   const [maxBudget, setMaxBudget] = useState<BudgetCap>(participant.budgetCap);
@@ -114,7 +116,9 @@ export const AiGeneratorPanel: React.FC<AiGeneratorPanelProps> = ({
   return (
     <section
       id="ai-generator"
-      className="bg-[#faf6ed] border border-[#ddd2bf] rounded-2xl p-6"
+      className={`bg-[#faf6ed] border border-[#ddd2bf] rounded-2xl ${
+        compact ? 'p-4 sm:p-5' : 'p-6'
+      }`}
     >
       <div className="pb-4 border-b border-[#e8dfd0]">
         <h2 className="text-2xl font-display text-[#16241c]">
@@ -143,7 +147,7 @@ export const AiGeneratorPanel: React.FC<AiGeneratorPanelProps> = ({
           <span className="block text-xs font-medium text-[#3b473e] mb-1.5">
             Max Budget per Stuffer
           </span>
-          <div className="grid grid-cols-5 gap-2">
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
             {BUDGET_PRESETS.map((cap) => {
               const active = maxBudget === cap;
               return (

@@ -2,6 +2,11 @@ import React, { useState } from 'react';
 import { Trash2, UserPlus, X } from 'lucide-react';
 import { BUDGET_PRESETS, BudgetCap, KnitStyle, Participant } from '../types';
 import { KNIT_STYLES, KNIT_SWATCHES } from '../data/defaultData';
+import {
+  applyDeterministicJitter,
+  resolveDefaultLocationForBrowser,
+  WORLD_CITY_PRESETS,
+} from '../data/worldLocations';
 import { StockingAvatar } from './StockingAvatar';
 
 interface StockingFormModalProps {
@@ -16,6 +21,9 @@ interface StockingFormModalProps {
     knitStyle: KnitStyle;
     primaryColor: string;
     accentColor: string;
+    locationLabel?: string;
+    lat?: number;
+    lng?: number;
   }) => Promise<void>;
   onDelete?: () => Promise<void>;
 }
@@ -52,6 +60,14 @@ export const StockingFormModal: React.FC<StockingFormModalProps> = ({
   const [accentColor, setAccentColor] = useState(
     existingParticipant?.accentColor || KNIT_SWATCHES[1].accent
   );
+  const [defaultLoc] = useState(() =>
+    resolveDefaultLocationForBrowser(existingParticipant?.id || 'stocking')
+  );
+  const [locationLabel, setLocationLabel] = useState(
+    existingParticipant?.locationLabel || defaultLoc.locationLabel
+  );
+  const [lat, setLat] = useState<number>(existingParticipant?.lat ?? defaultLoc.lat);
+  const [lng, setLng] = useState<number>(existingParticipant?.lng ?? defaultLoc.lng);
 
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -78,6 +94,9 @@ export const StockingFormModal: React.FC<StockingFormModalProps> = ({
         knitStyle,
         primaryColor,
         accentColor,
+        locationLabel,
+        lat,
+        lng,
       });
       onClose();
     } catch (err: any) {
@@ -194,6 +213,42 @@ export const StockingFormModal: React.FC<StockingFormModalProps> = ({
               placeholder="e.g., Late 20s · Cozy Indie Baker"
               className="w-full px-3 py-2 text-sm rounded-lg bg-[#f5efe2] border border-[#cfc2ab] text-[#16241c] focus:outline-none focus:border-[#1b4332]"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#3b473e] mb-1">
+              City / Region (World Stockings Map)
+            </label>
+            <select
+              value={locationLabel}
+              onChange={(e) => {
+                const val = e.target.value;
+                setLocationLabel(val);
+                const preset = WORLD_CITY_PRESETS.find((c) => c.label === val);
+                if (preset) {
+                  const jittered = applyDeterministicJitter(
+                    preset.lat,
+                    preset.lng,
+                    existingParticipant?.id || name || 'recipient'
+                  );
+                  setLat(jittered.lat);
+                  setLng(jittered.lng);
+                } else {
+                  setLat(defaultLoc.lat);
+                  setLng(defaultLoc.lng);
+                }
+              }}
+              className="w-full px-3 py-2 text-sm rounded-lg bg-[#f5efe2] border border-[#cfc2ab] text-[#16241c] focus:outline-none focus:border-[#1b4332]"
+            >
+              {!WORLD_CITY_PRESETS.some((c) => c.label === locationLabel) && (
+                <option value={locationLabel}>{locationLabel}</option>
+              )}
+              {WORLD_CITY_PRESETS.map((city) => (
+                <option key={city.label} value={city.label}>
+                  {city.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>

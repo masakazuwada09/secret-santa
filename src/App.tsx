@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { Eye, EyeOff, ShoppingBag, User as UserIcon, UserPlus } from 'lucide-react';
+import { Globe, Menu, ShoppingBag, User as UserIcon } from 'lucide-react';
 import {
   AiSuggestion,
-  BUDGET_PRESETS,
   BudgetCap,
   IdeaCategory,
   KnitStyle,
   Participant,
+  PublicProfile,
   StockingIdea,
   UserAccount,
+  WishlistItem,
 } from './types';
 import {
   AccountProfileInput,
@@ -17,14 +18,21 @@ import {
   createRecipientStocking,
   createStockingIdea,
   createUserAccountWithSelfStocking,
+  createWishlistItem,
   deleteRecipientStocking,
   deleteUserAccountAndData,
+  deleteWishlistItem,
   fetchUserAccount,
   removeStockingIdea,
   signInWithGoogle,
   signOutUser,
+  subscribePublicProfiles,
+  subscribePublicWishlists,
   subscribeUserIdeas,
   subscribeUserStockings,
+  syncPublicProfile,
+  toggleNoticeWishlistItem,
+  toggleWishlistGifted,
   updateIdeaStatus,
   updateStockingProfile,
   updateStockingPrompts,
@@ -36,10 +44,16 @@ import { AccountModal } from './components/AccountModal';
 import { StockingFormModal } from './components/StockingFormModal';
 import { MantelBar } from './components/MantelBar';
 import { StockingViewport } from './components/StockingViewport';
-import { VibePromptsPanel } from './components/VibePromptsPanel';
-import { AiGeneratorPanel } from './components/AiGeneratorPanel';
+import {
+  BoardTab,
+  DashboardSheetDrawer,
+  MobileSheetSnap,
+} from './components/DashboardSheetDrawer';
 import { ElfBagDrawer } from './components/ElfBagDrawer';
 import { AddSecretIdeaModal } from './components/AddSecretIdeaModal';
+import { HolidayLoadingScreen } from './components/HolidayLoadingScreen';
+import { AdminSantaPage } from './components/AdminSantaPage';
+import { WorldStockingsMap } from './components/WorldStockingsMap';
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
@@ -48,10 +62,13 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [accountLoading, setAccountLoading] = useState(false);
+  const [creatingAccount, setCreatingAccount] = useState(false);
   const [account, setAccount] = useState<UserAccount | null>(null);
 
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [ideas, setIdeas] = useState<StockingIdea[]>([]);
+  const [publicProfiles, setPublicProfiles] = useState<PublicProfile[]>([]);
+  const [wishlists, setWishlists] = useState<WishlistItem[]>([]);
   const [dataError, setDataError] = useState<Error | null>(null);
 
   const [selectedId, setSelectedId] = useState<string>('');
@@ -59,7 +76,11 @@ export default function App() {
 
   const [spoilerShield, setSpoilerShield] = useState(false);
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
-  const [toolbarBudgetDraft, setToolbarBudgetDraft] = useState<string>('15');
+  const [activeBoardTab, setActiveBoardTab] = useState<BoardTab>('all');
+  const [stageMode, setStageMode] = useState<'mantel' | 'world-map'>('mantel');
+  const [desktopDrawerOpen, setDesktopDrawerOpen] = useState(true);
+  const [mobileSnap, setMobileSnap] = useState<MobileSheetSnap>('closed');
+
   const [elfBagOpen, setElfBagOpen] = useState(false);
   const [secretModalOpen, setSecretModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
@@ -68,7 +89,10 @@ export default function App() {
     editing: Participant | null;
   }>({ open: false, editing: null });
 
-  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const lastPublicSyncSigRef = useRef<string>('');
+  const isAdminRoute =
+    typeof window !== 'undefined' &&
+    window.location.pathname.replace(/\/+$/, '') === '/admin';
 
   // Throw Firestore listener errors cleanly to ErrorBoundary
   if (dataError) {
@@ -83,7 +107,15 @@ export default function App() {
         setAccount(null);
         setParticipants([]);
         setIdeas([]);
+        setPublicProfiles([]);
+        setWishlists([]);
         setSelectedId('');
+        setAccountLoading(false);
+        setAuthReady(true);
+        return;
+      }
+
+      if (isAdminRoute) {
         setAccountLoading(false);
         setAuthReady(true);
         return;
@@ -101,14 +133,14 @@ export default function App() {
       }
     });
     return unsubscribe;
-  }, []);
+  }, [isAdminRoute]);
 
-  // Subscribe to user-owned stockings & ideas once authenticated AND onboarded
+  // Subscribe to user-owned stockings, ideas, and community wishlists once authenticated AND onboarded
   const uid = firebaseUser?.uid;
   const hasAccount = Boolean(account);
 
   useEffect(() => {
-    if (!authReady || !uid || !hasAccount) return;
+    if (isAdminRoute || !authReady || !uid || !hasAccount) return;
 
     const unsubStockings = subscribeUserStockings(
       uid,
@@ -128,18 +160,62 @@ export default function App() {
       (err) => setDataError(err)
     );
 
+    const unsubPublicProfiles = subscribePublicProfiles(
+      (list) => setPublicProfiles(list),
+      (err) => setDataError(err)
+    );
+
+    const unsubWishlists = subscribePublicWishlists(
+      (list) => setWishlists(list),
+      (err) => setDataError(err)
+    );
+
     return () => {
       unsubStockings();
       unsubIdeas();
+      unsubPublicProfiles();
+      unsubWishlists();
     };
-  }, [authReady, uid, hasAccount]);
+  }, [isAdminRoute, authReady, uid, hasAccount]);
 
+  // Keep split-collection publicProfiles/{uid} & publicStockings synchronized
   useEffect(() => {
-    const active = participants.find((p) => p.id === selectedId) || participants[0];
-    if (active) {
-      setToolbarBudgetDraft(String(active.budgetCap));
-    }
-  }, [selectedId, participants]);
+    if (isAdminRoute || !account || participants.length === 0) return;
+    const sig = JSON.stringify({
+      uid: account.uid,
+      displayName: account.displayName,
+      photoUrl: account.photoUrl,
+      ageOrVibe: account.ageOrVibe,
+      hobbies: account.hobbies,
+      budgetCap: account.budgetCap,
+      monogram: account.monogram,
+      knitStyle: account.knitStyle,
+      primaryColor: account.primaryColor,
+      accentColor: account.accentColor,
+      locationLabel: account.locationLabel || '',
+      lat: account.lat ?? null,
+      lng: account.lng ?? null,
+      participants: participants.map((p) => ({
+        id: p.id,
+        name: p.name,
+        isYou: p.isYou,
+        budgetCap: p.budgetCap,
+        ageOrVibe: p.ageOrVibe,
+        hobbies: p.hobbies,
+        monogram: p.monogram,
+        knitStyle: p.knitStyle,
+        primaryColor: p.primaryColor,
+        accentColor: p.accentColor,
+        cuffColor: p.cuffColor,
+        locationLabel: p.locationLabel || '',
+        lat: p.lat ?? null,
+        lng: p.lng ?? null,
+      })),
+    });
+    if (lastPublicSyncSigRef.current === sig) return;
+    lastPublicSyncSigRef.current = sig;
+    void syncPublicProfile(account, participants);
+  }, [isAdminRoute, account, participants]);
 
   const handleGoogleGetStarted = async () => {
     setSigningIn(true);
@@ -152,6 +228,11 @@ export default function App() {
         setAuthError('Google sign-in popup was closed before completing. Click Get Started whenever you are ready.');
       } else if (code === 'auth/popup-blocked') {
         setAuthError('Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.');
+      } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setAuthError(
+          `Sign-in is not yet authorized for "${host}". Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`
+        );
       } else {
         setAuthError(err?.message || 'Unable to sign in with Google right now.');
       }
@@ -162,8 +243,16 @@ export default function App() {
 
   const handleCreateAccount = async (input: AccountProfileInput) => {
     if (!firebaseUser) return;
-    const created = await createUserAccountWithSelfStocking(firebaseUser, input);
-    setAccount(created);
+    setCreatingAccount(true);
+    try {
+      const [created] = await Promise.all([
+        createUserAccountWithSelfStocking(firebaseUser, input),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1000)),
+      ]);
+      setAccount(created);
+    } finally {
+      setCreatingAccount(false);
+    }
   };
 
   const handleUpdateAccount = async (input: AccountProfileInput) => {
@@ -192,13 +281,26 @@ export default function App() {
     await signOutUser();
   };
 
-  // Loading gate while Auth / Profile resolves
-  if (!authReady || accountLoading) {
+  // Hidden Santa Workshop admin route (/admin) — never linked from user UI
+  if (isAdminRoute) {
+    return <AdminSantaPage firebaseUser={firebaseUser} />;
+  }
+
+  // Loading gate while Auth / Profile resolves or new account initializes
+  if (!authReady || accountLoading || creatingAccount) {
     return (
-      <div className="min-h-screen bg-[#131a15] text-[#faf5eb] flex flex-col items-center justify-center p-6 text-center space-y-3">
-        <p className="text-2xl font-display">Secret Santa Stocking</p>
-        <p className="text-xs text-[#cbb88b]">Warming up your holiday mantel...</p>
-      </div>
+      <HolidayLoadingScreen
+        message={
+          creatingAccount
+            ? 'Creating your stocking account...'
+            : 'Warming up your holiday mantel...'
+        }
+        submessage={
+          creatingAccount
+            ? 'Stitching your 3D knit stocking and preparing your dashboard'
+            : 'Checking your Secret Santa fireplace circle'
+        }
+      />
     );
   }
 
@@ -230,6 +332,13 @@ export default function App() {
     participants.find((p) => p.id === selectedId) || participants[0] || null;
 
   const myClaimedCount = ideas.filter((i) => i.claimedBy === 'You').length;
+
+  const openBoard = (tab: BoardTab = 'all') => {
+    setStageMode('mantel');
+    setActiveBoardTab(tab);
+    setDesktopDrawerOpen(true);
+    setMobileSnap('expanded');
+  };
 
   const handleSelectParticipant = (id: string) => {
     setSelectedId(id);
@@ -363,6 +472,9 @@ export default function App() {
     knitStyle: KnitStyle;
     primaryColor: string;
     accentColor: string;
+    locationLabel?: string;
+    lat?: number;
+    lng?: number;
   }) => {
     if (!uid) return;
     if (stockingModalState.editing) {
@@ -377,6 +489,9 @@ export default function App() {
           knitStyle: payload.knitStyle,
           primaryColor: payload.primaryColor,
           accentColor: payload.accentColor,
+          locationLabel: payload.locationLabel,
+          lat: payload.lat,
+          lng: payload.lng,
         });
         setAccount((prev) =>
           prev
@@ -390,6 +505,9 @@ export default function App() {
                 knitStyle: payload.knitStyle,
                 primaryColor: payload.primaryColor,
                 accentColor: payload.accentColor,
+                locationLabel: payload.locationLabel,
+                lat: payload.lat,
+                lng: payload.lng,
               }
             : prev
         );
@@ -413,45 +531,129 @@ export default function App() {
     await deleteRecipientStocking(uid, targetId, relatedIds);
   };
 
-  const jumpToWorkspace = () => {
-    workspaceRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   return (
-    <div className="min-h-screen bg-[#f6f1e7] text-[#16241c] flex flex-col">
+    <div className="h-dvh w-full bg-[#131a15] text-[#16241c] flex flex-col overflow-hidden">
       {/* Three-Zone Top Bar */}
-      <header className="w-full bg-[#131a15] text-[#faf5eb] border-b border-[#2a392e] px-4 sm:px-6 h-14 flex items-center justify-between gap-4 sm:gap-8">
-        <a
-          href="#mantel-stage"
-          className="inline-flex items-center gap-2.5 font-christmas text-2xl font-bold tracking-wide text-[#faf5eb] whitespace-nowrap shrink-0"
-        >
-          <img
-            src="/assets/santa-logo.png"
-            alt="Secret Santa logo"
-            className="w-10 h-10 object-contain shrink-0"
-          />
-          <span>Secret Santa</span>
-        </a>
+      <header className="w-full shrink-0 bg-[#131a15] text-[#faf5eb] border-b border-[#2a392e] px-4 sm:px-6 h-14 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setStageMode('mantel');
+              setDesktopDrawerOpen(false);
+              setMobileSnap('closed');
+            }}
+            className="inline-flex items-center gap-2.5 font-christmas text-2xl font-bold tracking-wide text-[#faf5eb] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <img
+              src="/assets/santa-logo.png"
+              alt="Secret Santa logo"
+              className="w-9 h-9 object-contain shrink-0"
+            />
+            <span>Secret Santa</span>
+          </button>
 
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[#d4cec0]">
-          <a
-            href="#mantel-stage"
-            className="hover:text-[#faf5eb] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+          <button
+            type="button"
+            onClick={() => {
+              setStageMode('mantel');
+              if (typeof window !== 'undefined' && window.innerWidth >= 768) {
+                setDesktopDrawerOpen((v) => !v);
+              } else {
+                setMobileSnap((prev) => (prev === 'closed' ? 'expanded' : 'closed'));
+              }
+            }}
+            aria-label="Toggle Micro-Gifting Board"
+            title="Micro-Gifting Board"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer shrink-0 ${
+              stageMode === 'mantel' && (desktopDrawerOpen || mobileSnap !== 'closed')
+                ? 'bg-[#2a3b30] border-[#e9d8a6]/50 text-[#e9d8a6]'
+                : 'bg-[#1f2c23] border-[#324638] text-[#efe9dc] hover:bg-[#2a3b30]'
+            }`}
+          >
+            <Menu className="w-4 h-4" />
+            <span className="hidden sm:inline">Menu</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileSnap('closed');
+              setStageMode((prev) => (prev === 'world-map' ? 'mantel' : 'world-map'));
+            }}
+            aria-label="World Stockings Map"
+            title="World Stockings Map"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer shrink-0 ${
+              stageMode === 'world-map'
+                ? 'bg-[#1b4332] border-[#e9d8a6]/60 text-[#e9d8a6]'
+                : 'bg-[#1f2c23] border-[#324638] text-[#efe9dc] hover:bg-[#2a3b30]'
+            }`}
+          >
+            <Globe className="w-4 h-4" />
+            <span className="hidden sm:inline">World Map</span>
+          </button>
+        </div>
+
+        {/* Desktop Nav opens Slide Menu directly to section */}
+        <nav className="hidden md:flex items-center gap-5 text-sm font-medium text-[#d4cec0]">
+          <button
+            type="button"
+            onClick={() => {
+              setStageMode('mantel');
+              setDesktopDrawerOpen(false);
+            }}
+            className={`hover:text-[#faf5eb] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              stageMode === 'mantel' && !desktopDrawerOpen
+                ? 'text-[#e9d8a6] underline underline-offset-4'
+                : ''
+            }`}
           >
             3D Mantel
-          </a>
-          <a
-            href="#vibe-prompts"
-            className="hover:text-[#faf5eb] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+          </button>
+          <button
+            type="button"
+            onClick={() => openBoard('stocking')}
+            className={`hover:text-[#faf5eb] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              stageMode === 'mantel' && desktopDrawerOpen && activeBoardTab === 'stocking'
+                ? 'text-[#e9d8a6] underline underline-offset-4'
+                : ''
+            }`}
+          >
+            Stocking
+          </button>
+          <button
+            type="button"
+            onClick={() => openBoard('vibes')}
+            className={`hover:text-[#faf5eb] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              stageMode === 'mantel' && desktopDrawerOpen && activeBoardTab === 'vibes'
+                ? 'text-[#e9d8a6] underline underline-offset-4'
+                : ''
+            }`}
           >
             Vibe Prompts
-          </a>
-          <a
-            href="#ai-generator"
-            className="hover:text-[#faf5eb] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+          </button>
+          <button
+            type="button"
+            onClick={() => openBoard('ai')}
+            className={`hover:text-[#faf5eb] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              stageMode === 'mantel' && desktopDrawerOpen && activeBoardTab === 'ai'
+                ? 'text-[#e9d8a6] underline underline-offset-4'
+                : ''
+            }`}
           >
             AI Generator
-          </a>
+          </button>
+          <button
+            type="button"
+            onClick={() => openBoard('wishlist')}
+            className={`hover:text-[#faf5eb] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              stageMode === 'mantel' && desktopDrawerOpen && activeBoardTab === 'wishlist'
+                ? 'text-[#e9d8a6] underline underline-offset-4'
+                : ''
+            }`}
+          >
+            Wishlist
+          </button>
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -487,207 +689,99 @@ export default function App() {
         </div>
       </header>
 
-      {/* Horizontal Stocking Mantel Switcher */}
-      <MantelBar
-        participants={participants}
-        ideas={ideas}
-        selectedId={selectedParticipant?.id || ''}
-        onSelect={handleSelectParticipant}
-        onAddPerson={() => setStockingModalState({ open: true, editing: null })}
-      />
-
-      {/* Interactive 3D Three.js Mantel & Procedural Knit Stockings */}
-      <StockingViewport
-        participants={participants}
-        ideas={ideas}
-        selectedId={selectedParticipant?.id || ''}
-        focusTrigger={focusTrigger}
-        spoilerShield={spoilerShield}
-        activeTagFilter={activeTagFilter}
-        onToggleSpoilerShield={() => setSpoilerShield((v) => !v)}
-        onClearTagFilter={() => setActiveTagFilter(null)}
-        onToggleClaim={handleToggleClaim}
-        onDeleteIdea={handleDeleteIdea}
-        onOpenAddSecretModal={() => setSecretModalOpen(true)}
-        onOpenAddPersonModal={() =>
-          setStockingModalState({ open: true, editing: null })
-        }
-        onOpenEditStockingModal={(p) =>
-          setStockingModalState({ open: true, editing: p })
-        }
-        onUpdateBudgetCap={handleUpdateBudgetCap}
-        onSelectParticipant={(id) => {
-          setSelectedId(id);
-          setActiveTagFilter(null);
-        }}
-        onUpdateKnitStyle={handleUpdateKnitStyle}
-        onUpdateColors={handleUpdateColors}
-        onJumpToWorkspace={jumpToWorkspace}
-      />
-
-      {/* Main Cozy Editorial Organizer Workspace */}
-      <main
-        ref={workspaceRef}
-        className="w-full max-w-[1320px] mx-auto px-4 sm:px-8 py-10 space-y-8"
-      >
-        {!selectedParticipant ? (
-          <div className="bg-[#faf6ed] border border-[#ddd2bf] rounded-2xl p-10 text-center space-y-4">
-            <h1 className="text-3xl font-display text-[#16241c]">
-              Your Mantel Is Ready
-            </h1>
-            <p className="text-sm text-[#57635a] max-w-md mx-auto leading-relaxed">
-              Add your first friend, partner, or family member to unlock vibe prompts, secret elf ideas, and AI stuffer matching.
-            </p>
-            <button
-              type="button"
-              onClick={() => setStockingModalState({ open: true, editing: null })}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#9b2226] text-[#faf5eb] hover:bg-[#7f1d1d] transition-colors cursor-pointer"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Add First Person</span>
-            </button>
-          </div>
+      {/* Interactive Stage: 3D Mantel OR World Stockings Globe */}
+      <div className="flex-1 relative min-h-0 overflow-hidden">
+        {stageMode === 'world-map' ? (
+          <WorldStockingsMap
+            account={account}
+            participants={participants}
+            publicProfiles={publicProfiles}
+            wishlists={wishlists}
+            onBackToMantel={() => setStageMode('mantel')}
+            onFocusStockingInMantel={(participantId) => {
+              setStageMode('mantel');
+              handleSelectParticipant(participantId);
+            }}
+            onToggleNotice={async (item) => {
+              await toggleNoticeWishlistItem(item, account.uid, account.displayName);
+            }}
+            onToggleGifted={async (item) => {
+              await toggleWishlistGifted(item.id, !item.gifted);
+            }}
+          />
         ) : (
           <>
-            {/* Workspace Toolbar */}
-            <div className="bg-[#faf6ed] border border-[#ddd2bf] rounded-2xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-              <div>
-                <p className="text-xs font-medium text-[#7f1d1d]">
-                  Currently Viewing Stocking · {selectedParticipant.ageOrVibe}
-                </p>
-                <h1 className="text-3xl font-display text-[#16241c] mt-1">
-                  {selectedParticipant.name}&apos;s Micro-Gifting Board
-                </h1>
-              </div>
+            <StockingViewport
+              participants={participants}
+              ideas={ideas}
+              selectedId={selectedParticipant?.id || ''}
+              focusTrigger={focusTrigger}
+              desktopDrawerOpen={desktopDrawerOpen}
+              onOpenBoard={openBoard}
+              onSelectParticipant={(id) => {
+                setSelectedId(id);
+                setActiveTagFilter(null);
+              }}
+              onUpdateKnitStyle={handleUpdateKnitStyle}
+              onUpdateColors={handleUpdateColors}
+            />
 
-              <div className="flex flex-wrap items-center gap-3">
-                {/* Budget Cap Quick Selector + Custom Input */}
-                <div className="flex items-center gap-1 p-1 rounded-xl bg-[#efe7d6] border border-[#ddd0b8]">
-                  {BUDGET_PRESETS.map((cap) => (
-                    <button
-                      key={cap}
-                      type="button"
-                      onClick={() =>
-                        handleUpdateBudgetCap(selectedParticipant.id, cap)
-                      }
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-mono-tabular font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                        selectedParticipant.budgetCap === cap
-                          ? 'bg-[#1b4332] text-[#faf5eb]'
-                          : 'text-[#4c584f] hover:text-[#16241c]'
-                      }`}
-                    >
-                      ${cap}
-                    </button>
-                  ))}
-                  <div className="flex items-center pl-1.5 pr-1 border-l border-[#d4c6ae] ml-0.5">
-                    <span className="text-xs font-mono-tabular font-semibold text-[#5d6960]">
-                      $
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={500}
-                      step="1"
-                      inputMode="decimal"
-                      aria-label="Custom budget amount"
-                      value={toolbarBudgetDraft}
-                      onChange={(e) => setToolbarBudgetDraft(e.target.value)}
-                      onBlur={() => {
-                        const parsed = Number(toolbarBudgetDraft);
-                        if (
-                          !Number.isFinite(parsed) ||
-                          parsed < 1 ||
-                          parsed > 500
-                        ) {
-                          setToolbarBudgetDraft(
-                            String(selectedParticipant.budgetCap)
-                          );
-                          return;
-                        }
-                        const rounded = Math.round(parsed * 100) / 100;
-                        if (rounded !== selectedParticipant.budgetCap) {
-                          handleUpdateBudgetCap(selectedParticipant.id, rounded);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      className="w-12 px-1 py-1 bg-transparent text-xs font-mono-tabular font-semibold text-[#16241c] focus:outline-none"
-                    />
-                  </div>
-                </div>
+            <MantelBar
+              participants={participants}
+              ideas={ideas}
+              selectedId={selectedParticipant?.id || ''}
+              desktopDrawerOpen={desktopDrawerOpen}
+              onSelect={handleSelectParticipant}
+              onAddPerson={() => setStockingModalState({ open: true, editing: null })}
+            />
 
-                {/* Recipient View / Spoiler Shield Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setSpoilerShield((v) => !v)}
-                  disabled={selectedParticipant.isYou}
-                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                    spoilerShield || selectedParticipant.isYou
-                      ? 'bg-[#1b4332] text-[#faf5eb] border-[#1b4332]'
-                      : 'bg-[#f5efe2] text-[#16241c] border-[#cfc2ab] hover:bg-[#ebe2cf]'
-                  } ${selectedParticipant.isYou ? 'cursor-default' : 'cursor-pointer'}`}
-                  title="Mask claimed items and secret elf notes"
-                >
-                  {spoilerShield || selectedParticipant.isYou ? (
-                    <EyeOff className="w-3.5 h-3.5" />
-                  ) : (
-                    <Eye className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {selectedParticipant.isYou
-                      ? 'Spoiler Shield: Auto-On'
-                      : spoilerShield
-                      ? 'Recipient View: On'
-                      : 'Recipient View: Off'}
-                  </span>
-                </button>
-
-                {/* Add Another Person */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setStockingModalState({ open: true, editing: null })
-                  }
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-[#16241c] bg-[#f5efe2] border border-[#ddd0b8] hover:bg-[#ebe2cf] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Add Person</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Two-Column Organizer Grid: Vibe Prompts + AI Generator */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <div className="lg:col-span-7">
-                <VibePromptsPanel
-                  participant={selectedParticipant}
-                  activeTagFilter={activeTagFilter}
-                  onFilterByTag={setActiveTagFilter}
-                  onSavePromptAnswer={handleSavePromptAnswer}
-                  onAddCustomPrompt={handleAddCustomPrompt}
-                />
-              </div>
-
-              <div className="lg:col-span-5">
-                <AiGeneratorPanel
-                  participant={selectedParticipant}
-                  onAddSuggestionToStocking={handleAddAiSuggestion}
-                />
-              </div>
-            </div>
+            <DashboardSheetDrawer
+              account={account}
+              selectedParticipant={selectedParticipant}
+              ideas={ideas}
+              publicProfiles={publicProfiles}
+              wishlists={wishlists}
+              spoilerShield={spoilerShield}
+              activeTagFilter={activeTagFilter}
+              activeTab={activeBoardTab}
+              onChangeTab={setActiveBoardTab}
+              desktopOpen={desktopDrawerOpen}
+              onCloseDesktop={() => setDesktopDrawerOpen(false)}
+              mobileSnap={mobileSnap}
+              onChangeMobileSnap={setMobileSnap}
+              onToggleSpoilerShield={() => setSpoilerShield((v) => !v)}
+              onFilterByTag={setActiveTagFilter}
+              onToggleClaim={handleToggleClaim}
+              onDeleteIdea={handleDeleteIdea}
+              onOpenAddSecretModal={() => setSecretModalOpen(true)}
+              onOpenAddPersonModal={() =>
+                setStockingModalState({ open: true, editing: null })
+              }
+              onOpenEditStockingModal={(p) =>
+                setStockingModalState({ open: true, editing: p })
+              }
+              onUpdateBudgetCap={handleUpdateBudgetCap}
+              onSavePromptAnswer={handleSavePromptAnswer}
+              onAddCustomPrompt={handleAddCustomPrompt}
+              onAddAiSuggestion={handleAddAiSuggestion}
+              onCreateWish={async (input) => {
+                await createWishlistItem(account, input);
+              }}
+              onDeleteWish={async (wishId) => {
+                await deleteWishlistItem(wishId);
+              }}
+              onToggleNotice={async (item) => {
+                await toggleNoticeWishlistItem(item, account.uid, account.displayName);
+              }}
+              onToggleGifted={async (item) => {
+                await toggleWishlistGifted(item.id, !item.gifted);
+              }}
+            />
           </>
         )}
-      </main>
+      </div>
 
-      {/* Quiet Footer */}
-      <footer className="mt-auto border-t border-[#e3d9c5] bg-[#f1eadc] px-6 py-6 text-center text-xs text-[#636f66]">
-        Secret Santa Stocking Stuffer Matcher · Thoughtful micro-gifts under $5, $10, $15, or $20
-      </footer>
-
-      {/* Slide-Over Elf Bag Drawer */}
+      {/* Slide-Over Elf Bag Drawer (Desktop slide / Mobile bottom sheet) */}
       <ElfBagDrawer
         open={elfBagOpen}
         onClose={() => setElfBagOpen(false)}

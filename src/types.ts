@@ -31,6 +31,9 @@ export interface UserAccount {
   primaryColor: string;
   accentColor: string;
   cuffColor: string;
+  locationLabel?: string;
+  lat?: number;
+  lng?: number;
 }
 
 export interface Participant {
@@ -46,6 +49,9 @@ export interface Participant {
   accentColor: string;
   cuffColor: string;
   vibePrompts: VibePromptAnswer[];
+  locationLabel?: string;
+  lat?: number;
+  lng?: number;
 }
 
 export interface StockingIdea {
@@ -69,6 +75,68 @@ export interface AiSuggestion {
   whyItFits: string;
   category: string;
   searchQuery: string;
+}
+
+export interface PublicProfile {
+  uid: string;
+  displayName: string;
+  photoUrl: string;
+  ageOrVibe: string;
+  hobbies: string[];
+  budgetCap: BudgetCap;
+  monogram: string;
+  knitStyle: KnitStyle;
+  primaryColor: string;
+  accentColor: string;
+  stockingCount: number;
+  locationLabel?: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface WishlistItem {
+  id: string;
+  ownerUid: string;
+  ownerName: string;
+  ownerPhotoUrl: string;
+  ownerMonogram: string;
+  title: string;
+  estimatedPrice: number;
+  category: IdeaCategory | string;
+  note: string;
+  noticedBy: string;
+  noticedByUid: string;
+  gifted: boolean;
+}
+
+export interface PublicStocking {
+  id: string;
+  ownerUid: string;
+  stockingId: string;
+  name: string;
+  isYou: boolean;
+  budgetCap: BudgetCap;
+  ageOrVibe: string;
+  hobbies: string[];
+  monogram: string;
+  knitStyle: KnitStyle;
+  primaryColor: string;
+  accentColor: string;
+  cuffColor: string;
+  locationLabel?: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface SiteCountryStat {
+  code: string;
+  country: string;
+  count: number;
+}
+
+export interface SiteDailyStat {
+  date: string;
+  count: number;
 }
 
 export type CameraPreset = 'mantel' | 'focus' | 'detail';

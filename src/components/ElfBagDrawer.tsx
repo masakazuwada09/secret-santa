@@ -62,9 +62,15 @@ export const ElfBagDrawer: React.FC<ElfBagDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="My Elf Bag Shopping Tracker"
-      className="fixed inset-0 z-50 flex justify-end bg-black/55"
+      className="fixed inset-0 z-50 flex items-end md:items-stretch justify-end bg-black/55"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-md h-full bg-[#faf6ed] border-l border-[#d6c8b0] flex flex-col text-[#16241c] shadow-2xl">
+      <div className="w-full md:max-w-md max-h-[86dvh] md:max-h-none md:h-full rounded-t-3xl md:rounded-none bg-[#faf6ed] border-t md:border-t-0 md:border-l border-[#d6c8b0] flex flex-col text-[#16241c] shadow-2xl overflow-hidden">
+        <div className="md:hidden flex justify-center pt-2.5 pb-1">
+          <span className="w-10 h-1 rounded-full bg-[#cbbca4]" aria-hidden="true" />
+        </div>
         {/* Header */}
         <div className="px-6 py-5 border-b border-[#e5dac6] flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">

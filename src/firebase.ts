@@ -27,12 +27,22 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 import { STANDARD_PROMPTS, DEFAULT_CUFF_COLOR } from './data/defaultData';
 import {
+  getFallbackLocationForProfile,
+  resolveDefaultLocationForBrowser,
+  resolveVisitorStatsContext,
+} from './data/worldLocations';
+import {
   BudgetCap,
   KnitStyle,
   Participant,
+  PublicProfile,
+  PublicStocking,
+  SiteCountryStat,
+  SiteDailyStat,
   StockingIdea,
   UserAccount,
   VibePromptAnswer,
+  WishlistItem,
 } from './types';
 
 const app = initializeApp(firebaseConfig);
@@ -151,6 +161,33 @@ function sanitizePrompts(prompts: VibePromptAnswer[]): VibePromptAnswer[] {
   }));
 }
 
+function sanitizeLocation(
+  locationLabel: unknown,
+  lat: unknown,
+  lng: unknown,
+  seedId: string
+): { locationLabel: string; lat: number; lng: number } {
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+  const cleanLabel = String(locationLabel || '').trim().slice(0, 80);
+  if (
+    cleanLabel &&
+    Number.isFinite(numLat) &&
+    numLat >= -90 &&
+    numLat <= 90 &&
+    Number.isFinite(numLng) &&
+    numLng >= -180 &&
+    numLng <= 180
+  ) {
+    return {
+      locationLabel: cleanLabel,
+      lat: Math.round(numLat * 10000) / 10000,
+      lng: Math.round(numLng * 10000) / 10000,
+    };
+  }
+  return resolveDefaultLocationForBrowser(seedId);
+}
+
 export async function signInWithGoogle(): Promise<User> {
   const cred = await signInWithPopup(auth, googleProvider);
   return cred.user;
@@ -166,6 +203,14 @@ export async function fetchUserAccount(uid: string): Promise<UserAccount | null>
     const snap = await getDoc(doc(db, 'users', uid));
     if (!snap.exists()) return null;
     const d = snap.data();
+    const resolvedLoc =
+      typeof d.lat === 'number' && typeof d.lng === 'number' && d.locationLabel
+        ? {
+            locationLabel: String(d.locationLabel).slice(0, 80),
+            lat: Number(d.lat),
+            lng: Number(d.lng),
+          }
+        : undefined;
     return {
       uid: String(d.uid || uid),
       email: String(d.email || ''),
@@ -179,6 +224,7 @@ export async function fetchUserAccount(uid: string): Promise<UserAccount | null>
       primaryColor: sanitizeHexColor(d.primaryColor, '#9b2226'),
       accentColor: sanitizeHexColor(d.accentColor, '#e9d8a6'),
       cuffColor: sanitizeHexColor(d.cuffColor, DEFAULT_CUFF_COLOR),
+      ...(resolvedLoc || {}),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -195,6 +241,9 @@ export interface AccountProfileInput {
   primaryColor: string;
   accentColor: string;
   cuffColor?: string;
+  locationLabel?: string;
+  lat?: number;
+  lng?: number;
 }
 
 export async function createUserAccountWithSelfStocking(
@@ -213,6 +262,7 @@ export async function createUserAccountWithSelfStocking(
   const cuffColor = sanitizeHexColor(input.cuffColor, DEFAULT_CUFF_COLOR);
   const email = (user.email || '').trim().slice(0, 254);
   const photoUrl = (user.photoURL || '').trim().slice(0, 500);
+  const loc = sanitizeLocation(input.locationLabel, input.lat, input.lng, uid);
 
   const initialPrompts: VibePromptAnswer[] = STANDARD_PROMPTS.map((prompt, i) => ({
     id: `self-p-${i + 1}`,
@@ -225,6 +275,12 @@ export async function createUserAccountWithSelfStocking(
     const batch = writeBatch(db);
     const userRef = doc(db, 'users', uid);
     const selfStockingRef = doc(db, 'users', uid, 'stockings', uid);
+    const publicProfileRef = doc(db, 'publicProfiles', uid);
+    const selfPublicStockingRef = doc(
+      db,
+      'publicStockings',
+      toPublicStockingDocId(uid, uid)
+    );
 
     batch.set(userRef, {
       uid,
@@ -239,6 +295,9 @@ export async function createUserAccountWithSelfStocking(
       primaryColor,
       accentColor,
       cuffColor,
+      locationLabel: loc.locationLabel,
+      lat: loc.lat,
+      lng: loc.lng,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -255,7 +314,51 @@ export async function createUserAccountWithSelfStocking(
       primaryColor,
       accentColor,
       cuffColor,
+      locationLabel: loc.locationLabel,
+      lat: loc.lat,
+      lng: loc.lng,
       vibePrompts: initialPrompts,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(publicProfileRef, {
+      uid,
+      displayName,
+      photoUrl,
+      ageOrVibe,
+      hobbies,
+      budgetCap,
+      monogram,
+      knitStyle,
+      primaryColor,
+      accentColor,
+      stockingCount: 1,
+      locationLabel: loc.locationLabel,
+      lat: loc.lat,
+      lng: loc.lng,
+      isPublic: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    batch.set(selfPublicStockingRef, {
+      ownerUid: uid,
+      stockingId: uid,
+      name: displayName,
+      isYou: true,
+      budgetCap,
+      ageOrVibe,
+      hobbies,
+      monogram,
+      knitStyle,
+      primaryColor,
+      accentColor,
+      cuffColor,
+      locationLabel: loc.locationLabel,
+      lat: loc.lat,
+      lng: loc.lng,
+      isPublic: true,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -275,6 +378,9 @@ export async function createUserAccountWithSelfStocking(
       primaryColor,
       accentColor,
       cuffColor,
+      locationLabel: loc.locationLabel,
+      lat: loc.lat,
+      lng: loc.lng,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -295,6 +401,7 @@ export async function updateUserAccountProfile(
   const primaryColor = sanitizeHexColor(input.primaryColor, '#9b2226');
   const accentColor = sanitizeHexColor(input.accentColor, '#e9d8a6');
   const cuffColor = sanitizeHexColor(input.cuffColor, DEFAULT_CUFF_COLOR);
+  const loc = sanitizeLocation(input.locationLabel, input.lat, input.lng, uid);
 
   const path = `users/${uid}`;
   try {
@@ -311,6 +418,9 @@ export async function updateUserAccountProfile(
       primaryColor,
       accentColor,
       cuffColor,
+      locationLabel: loc.locationLabel,
+      lat: loc.lat,
+      lng: loc.lng,
       updatedAt: serverTimestamp(),
     });
 
@@ -326,6 +436,9 @@ export async function updateUserAccountProfile(
         primaryColor,
         accentColor,
         cuffColor,
+        locationLabel: loc.locationLabel,
+        lat: loc.lat,
+        lng: loc.lng,
         updatedAt: serverTimestamp(),
       });
     }
@@ -342,6 +455,9 @@ export async function updateUserAccountProfile(
       primaryColor,
       accentColor,
       cuffColor,
+      locationLabel: loc.locationLabel,
+      lat: loc.lat,
+      lng: loc.lng,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -357,10 +473,34 @@ export async function deleteUserAccountAndData(uid: string): Promise<void> {
     const stockingsSnap = await getDocs(
       query(collection(db, 'users', uid, 'stockings'), where('ownerUid', '==', uid), limit(100))
     );
+    const wishlistsSnap = await getDocs(
+      query(
+        collection(db, 'wishlists'),
+        where('isPublic', '==', true),
+        limit(200)
+      )
+    );
+    const userWishlistRefs = wishlistsSnap.docs
+      .filter((d) => d.data().ownerUid === uid)
+      .map((d) => d.ref);
+
+    const publicStockingsSnap = await getDocs(
+      query(
+        collection(db, 'publicStockings'),
+        where('isPublic', '==', true),
+        limit(300)
+      )
+    );
+    const userPublicStockingRefs = publicStockingsSnap.docs
+      .filter((d) => d.data().ownerUid === uid)
+      .map((d) => d.ref);
 
     const refs = [
       ...ideasSnap.docs.map((d) => d.ref),
       ...stockingsSnap.docs.map((d) => d.ref),
+      ...userWishlistRefs,
+      ...userPublicStockingRefs,
+      doc(db, 'publicProfiles', uid),
       doc(db, 'users', uid),
     ];
 
@@ -405,6 +545,13 @@ export function subscribeUserStockings(
           primaryColor: sanitizeHexColor(data.primaryColor, '#9b2226'),
           accentColor: sanitizeHexColor(data.accentColor, '#e9d8a6'),
           cuffColor: sanitizeHexColor(data.cuffColor, DEFAULT_CUFF_COLOR),
+          ...(typeof data.lat === 'number' && typeof data.lng === 'number' && data.locationLabel
+            ? {
+                locationLabel: String(data.locationLabel).slice(0, 80),
+                lat: Number(data.lat),
+                lng: Number(data.lng),
+              }
+            : {}),
           vibePrompts: Array.isArray(data.vibePrompts)
             ? data.vibePrompts.map((vp: any, idx: number) => ({
                 id: String(vp?.id || `vp-${idx}`),
@@ -489,6 +636,9 @@ export interface StockingInput {
   primaryColor: string;
   accentColor: string;
   cuffColor?: string;
+  locationLabel?: string;
+  lat?: number;
+  lng?: number;
 }
 
 export async function createRecipientStocking(
@@ -506,6 +656,7 @@ export async function createRecipientStocking(
   const primaryColor = sanitizeHexColor(input.primaryColor, '#1b4332');
   const accentColor = sanitizeHexColor(input.accentColor, '#d4a338');
   const cuffColor = sanitizeHexColor(input.cuffColor, DEFAULT_CUFF_COLOR);
+  const loc = sanitizeLocation(input.locationLabel, input.lat, input.lng, newRef.id);
 
   const initialPrompts: VibePromptAnswer[] = STANDARD_PROMPTS.map((prompt, i) => ({
     id: `${newRef.id}-p-${i + 1}`,
@@ -526,6 +677,9 @@ export async function createRecipientStocking(
       primaryColor,
       accentColor,
       cuffColor,
+      locationLabel: loc.locationLabel,
+      lat: loc.lat,
+      lng: loc.lng,
       vibePrompts: initialPrompts,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -549,6 +703,9 @@ export async function updateStockingProfile(
     primaryColor: string;
     accentColor: string;
     cuffColor: string;
+    locationLabel: string;
+    lat: number;
+    lng: number;
   }>
 ): Promise<void> {
   const path = `users/${uid}/stockings/${stockingId}`;
@@ -574,6 +731,16 @@ export async function updateStockingProfile(
   }
   if (updates.cuffColor !== undefined) {
     payload.cuffColor = sanitizeHexColor(updates.cuffColor, DEFAULT_CUFF_COLOR);
+  }
+  if (
+    updates.locationLabel !== undefined &&
+    typeof updates.lat === 'number' &&
+    typeof updates.lng === 'number'
+  ) {
+    const loc = sanitizeLocation(updates.locationLabel, updates.lat, updates.lng, stockingId);
+    payload.locationLabel = loc.locationLabel;
+    payload.lat = loc.lat;
+    payload.lng = loc.lng;
   }
 
   try {
@@ -606,11 +773,27 @@ export async function deleteRecipientStocking(
 ): Promise<void> {
   const path = `users/${uid}/stockings/${stockingId}`;
   try {
+    const publicStockingRef = doc(
+      db,
+      'publicStockings',
+      toPublicStockingDocId(uid, stockingId)
+    );
+    let publicStockingExists = false;
+    try {
+      const pubSnap = await getDoc(publicStockingRef);
+      publicStockingExists = pubSnap.exists();
+    } catch {
+      publicStockingExists = false;
+    }
+
     const batch = writeBatch(db);
     ideaIdsForRecipient.forEach((ideaId) => {
       batch.delete(doc(db, 'users', uid, 'ideas', ideaId));
     });
     batch.delete(doc(db, 'users', uid, 'stockings', stockingId));
+    if (publicStockingExists) {
+      batch.delete(publicStockingRef);
+    }
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -685,6 +868,10 @@ export async function removeStockingIdea(uid: string, ideaId: string): Promise<v
   }
 }
 
+function toPublicStockingDocId(uid: string, stockingId: string): string {
+  return `${uid}_${stockingId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+}
+
 const VISITOR_SESSION_KEY = 'ss_visitor_counted_v1';
 let inFlightVisitorPromise: Promise<number> | null = null;
 
@@ -725,6 +912,49 @@ export async function recordAndFetchTotalVisitors(): Promise<number> {
         }
         handleFirestoreError(error, OperationType.WRITE, path);
       }
+
+      // Record aggregate visitor country & daily counts without PII
+      try {
+        const ctx = resolveVisitorStatsContext();
+        const safeCode =
+          /^[A-Z]{2,8}$/.test(ctx.code) ? ctx.code : 'GL';
+        const safeCountry =
+          ctx.country.trim().length >= 2
+            ? ctx.country.trim().slice(0, 64)
+            : 'Global';
+        const countryRef = doc(db, 'siteStats', 'visitors', 'countries', safeCode);
+        const dailyRef = doc(db, 'siteStats', 'visitors', 'daily', ctx.dateKey);
+
+        await Promise.allSettled([
+          (async () => {
+            const existingCountry = await getDoc(countryRef);
+            if (!existingCountry.exists()) {
+              await setDoc(countryRef, {
+                code: safeCode,
+                country: safeCountry,
+                count: 1,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              await updateDoc(countryRef, {
+                count: increment(1),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          })(),
+          setDoc(
+            dailyRef,
+            {
+              date: ctx.dateKey,
+              count: increment(1),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ),
+        ]);
+      } catch {
+        // Secondary breakdown writes are non-fatal
+      }
     }
 
     try {
@@ -745,5 +975,550 @@ export async function recordAndFetchTotalVisitors(): Promise<number> {
     return await inFlightVisitorPromise;
   } finally {
     inFlightVisitorPromise = null;
+  }
+}
+
+export async function fetchVisitorCountOnce(): Promise<number> {
+  const path = 'siteStats/visitors';
+  try {
+    const snap = await getDoc(doc(db, 'siteStats', 'visitors'));
+    if (snap.exists()) {
+      const raw = Number(snap.data()?.count);
+      if (Number.isFinite(raw) && raw >= 0) return Math.floor(raw);
+    }
+    return 0;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function fetchVisitorBreakdownOnce(): Promise<{
+  total: number;
+  countries: SiteCountryStat[];
+  daily: SiteDailyStat[];
+}> {
+  const path = 'siteStats/visitors';
+  try {
+    const [totalSnap, countriesSnap, dailySnap] = await Promise.all([
+      getDoc(doc(db, 'siteStats', 'visitors')),
+      getDocs(
+        query(
+          collection(db, 'siteStats', 'visitors', 'countries'),
+          where('count', '>=', 1),
+          limit(100)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, 'siteStats', 'visitors', 'daily'),
+          where('count', '>=', 1),
+          limit(60)
+        )
+      ),
+    ]);
+
+    const total =
+      totalSnap.exists() && Number.isFinite(Number(totalSnap.data()?.count))
+        ? Math.max(0, Math.floor(Number(totalSnap.data()?.count)))
+        : 0;
+
+    const countries: SiteCountryStat[] = countriesSnap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          code: String(data.code || d.id),
+          country: String(data.country || d.id),
+          count: Math.max(0, Math.floor(Number(data.count || 0))),
+        };
+      })
+      .sort((a, b) => b.count - a.count || a.country.localeCompare(b.country));
+
+    const daily: SiteDailyStat[] = dailySnap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          date: String(data.date || d.id),
+          count: Math.max(0, Math.floor(Number(data.count || 0))),
+        };
+      })
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    return { total, countries, daily };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function syncPublicProfile(
+  account: UserAccount,
+  participants: Participant[]
+): Promise<void> {
+  const path = `publicProfiles/${account.uid}`;
+  const ref = doc(db, 'publicProfiles', account.uid);
+  const clampedCount = Math.min(50, Math.max(0, participants.length));
+  const displayName = account.displayName.trim().slice(0, 60) || 'Holiday Elf';
+  const photoUrl = (account.photoUrl || '').trim().slice(0, 500);
+  const ageOrVibe = account.ageOrVibe.trim().slice(0, 120) || 'Cozy Holiday Giver';
+  const hobbies = sanitizeHobbies(account.hobbies, 5);
+  const budgetCap = sanitizeBudgetCap(account.budgetCap);
+  const monogram = sanitizeMonogram(account.monogram, displayName);
+  const knitStyle = sanitizeKnitStyle(account.knitStyle);
+  const primaryColor = sanitizeHexColor(account.primaryColor, '#9b2226');
+  const accentColor = sanitizeHexColor(account.accentColor, '#e9d8a6');
+  const loc = sanitizeLocation(
+    account.locationLabel,
+    account.lat,
+    account.lng,
+    account.uid
+  );
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: account.uid,
+        displayName,
+        photoUrl,
+        ageOrVibe,
+        hobbies,
+        budgetCap,
+        monogram,
+        knitStyle,
+        primaryColor,
+        accentColor,
+        stockingCount: clampedCount,
+        locationLabel: loc.locationLabel,
+        lat: loc.lat,
+        lng: loc.lng,
+        isPublic: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const d = snap.data();
+      const existingHobbies = Array.isArray(d.hobbies) ? d.hobbies.map(String) : [];
+      const unchanged =
+        d.displayName === displayName &&
+        d.photoUrl === photoUrl &&
+        d.ageOrVibe === ageOrVibe &&
+        JSON.stringify(existingHobbies) === JSON.stringify(hobbies) &&
+        Number(d.budgetCap) === budgetCap &&
+        d.monogram === monogram &&
+        d.knitStyle === knitStyle &&
+        d.primaryColor === primaryColor &&
+        d.accentColor === accentColor &&
+        Number(d.stockingCount) === clampedCount &&
+        d.locationLabel === loc.locationLabel &&
+        Number(d.lat) === loc.lat &&
+        Number(d.lng) === loc.lng;
+
+      if (!unchanged) {
+        await updateDoc(ref, {
+          displayName,
+          photoUrl,
+          ageOrVibe,
+          hobbies,
+          budgetCap,
+          monogram,
+          knitStyle,
+          primaryColor,
+          accentColor,
+          stockingCount: clampedCount,
+          locationLabel: loc.locationLabel,
+          lat: loc.lat,
+          lng: loc.lng,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    // Synchronize every stocking person & design to top-level /publicStockings
+    const existingPublicSnap = await getDocs(
+      query(
+        collection(db, 'publicStockings'),
+        where('isPublic', '==', true),
+        limit(300)
+      )
+    );
+    const existingById = new Map<
+      string,
+      { ref: (typeof existingPublicSnap.docs)[number]['ref']; data: Record<string, unknown> }
+    >();
+    existingPublicSnap.docs.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (d.ownerUid === account.uid) {
+        existingById.set(docSnap.id, { ref: docSnap.ref, data: d });
+      }
+    });
+
+    const batch = writeBatch(db);
+    const desiredIds = new Set<string>();
+    let pendingOps = 0;
+
+    participants.slice(0, 50).forEach((p) => {
+      const docId = toPublicStockingDocId(account.uid, p.id);
+      desiredIds.add(docId);
+      const targetRef = doc(db, 'publicStockings', docId);
+
+      const sName = p.name.trim().slice(0, 60) || 'Holiday Stocking';
+      const sIsYou = Boolean(p.isYou);
+      const sBudget = sanitizeBudgetCap(p.budgetCap);
+      const sVibe = p.ageOrVibe.trim().slice(0, 120) || 'Thoughtful Holiday Recipient';
+      const sHobbies = sanitizeHobbies(p.hobbies, 5);
+      const sMonogram = sanitizeMonogram(p.monogram, sName);
+      const sKnit = sanitizeKnitStyle(p.knitStyle);
+      const sPrimary = sanitizeHexColor(p.primaryColor, '#9b2226');
+      const sAccent = sanitizeHexColor(p.accentColor, '#e9d8a6');
+      const sCuff = sanitizeHexColor(p.cuffColor, DEFAULT_CUFF_COLOR);
+      const sLoc = sanitizeLocation(
+        p.locationLabel || loc.locationLabel,
+        p.lat ?? loc.lat,
+        p.lng ?? loc.lng,
+        p.id
+      );
+
+      const existing = existingById.get(docId);
+      if (!existing) {
+        batch.set(targetRef, {
+          ownerUid: account.uid,
+          stockingId: p.id,
+          name: sName,
+          isYou: sIsYou,
+          budgetCap: sBudget,
+          ageOrVibe: sVibe,
+          hobbies: sHobbies,
+          monogram: sMonogram,
+          knitStyle: sKnit,
+          primaryColor: sPrimary,
+          accentColor: sAccent,
+          cuffColor: sCuff,
+          locationLabel: sLoc.locationLabel,
+          lat: sLoc.lat,
+          lng: sLoc.lng,
+          isPublic: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        pendingOps += 1;
+      } else {
+        const d = existing.data;
+        const exHobbies = Array.isArray(d.hobbies) ? d.hobbies.map(String) : [];
+        const same =
+          d.name === sName &&
+          Boolean(d.isYou) === sIsYou &&
+          Number(d.budgetCap) === sBudget &&
+          d.ageOrVibe === sVibe &&
+          JSON.stringify(exHobbies) === JSON.stringify(sHobbies) &&
+          d.monogram === sMonogram &&
+          d.knitStyle === sKnit &&
+          d.primaryColor === sPrimary &&
+          d.accentColor === sAccent &&
+          d.cuffColor === sCuff &&
+          d.locationLabel === sLoc.locationLabel &&
+          Number(d.lat) === sLoc.lat &&
+          Number(d.lng) === sLoc.lng;
+
+        if (!same) {
+          batch.update(targetRef, {
+            name: sName,
+            isYou: sIsYou,
+            budgetCap: sBudget,
+            ageOrVibe: sVibe,
+            hobbies: sHobbies,
+            monogram: sMonogram,
+            knitStyle: sKnit,
+            primaryColor: sPrimary,
+            accentColor: sAccent,
+            cuffColor: sCuff,
+            locationLabel: sLoc.locationLabel,
+            lat: sLoc.lat,
+            lng: sLoc.lng,
+            updatedAt: serverTimestamp(),
+          });
+          pendingOps += 1;
+        }
+      }
+    });
+
+    existingById.forEach((entry, id) => {
+      if (!desiredIds.has(id)) {
+        batch.delete(entry.ref);
+        pendingOps += 1;
+      }
+    });
+
+    if (pendingOps > 0) {
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribePublicProfiles(
+  onData: (profiles: PublicProfile[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = 'publicProfiles';
+  const q = query(
+    collection(db, 'publicProfiles'),
+    where('isPublic', '==', true),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PublicProfile[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const uid = String(data.uid || d.id);
+        const displayName = String(data.displayName || 'Holiday Elf');
+        const hasValidLoc =
+          typeof data.lat === 'number' &&
+          typeof data.lng === 'number' &&
+          Number.isFinite(data.lat) &&
+          Number.isFinite(data.lng) &&
+          Boolean(data.locationLabel);
+        const fallbackLoc = hasValidLoc ? null : getFallbackLocationForProfile(uid);
+
+        return {
+          uid,
+          displayName,
+          photoUrl: String(data.photoUrl || ''),
+          ageOrVibe: String(data.ageOrVibe || 'Cozy Holiday Giver'),
+          hobbies: Array.isArray(data.hobbies) ? data.hobbies.map(String) : [],
+          budgetCap: sanitizeBudgetCap(data.budgetCap),
+          monogram: sanitizeMonogram(data.monogram, displayName),
+          knitStyle: sanitizeKnitStyle(data.knitStyle),
+          primaryColor: sanitizeHexColor(data.primaryColor, '#9b2226'),
+          accentColor: sanitizeHexColor(data.accentColor, '#e9d8a6'),
+          stockingCount: Math.max(0, Math.floor(Number(data.stockingCount ?? 1))),
+          locationLabel: hasValidLoc
+            ? String(data.locationLabel).slice(0, 80)
+            : fallbackLoc!.locationLabel,
+          lat: hasValidLoc ? Number(data.lat) : fallbackLoc!.lat,
+          lng: hasValidLoc ? Number(data.lng) : fallbackLoc!.lng,
+        };
+      });
+      list.sort((a, b) => a.displayName.localeCompare(b.displayName));
+      onData(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    }
+  );
+}
+
+export function subscribePublicStockings(
+  onData: (stockings: PublicStocking[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = 'publicStockings';
+  const q = query(
+    collection(db, 'publicStockings'),
+    where('isPublic', '==', true),
+    limit(300)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: PublicStocking[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const ownerUid = String(data.ownerUid || '');
+        const stockingId = String(data.stockingId || d.id);
+        const name = String(data.name || 'Holiday Stocking');
+        const hasValidLoc =
+          typeof data.lat === 'number' &&
+          typeof data.lng === 'number' &&
+          Number.isFinite(data.lat) &&
+          Number.isFinite(data.lng) &&
+          Boolean(data.locationLabel);
+
+        return {
+          id: d.id,
+          ownerUid,
+          stockingId,
+          name,
+          isYou: Boolean(data.isYou),
+          budgetCap: sanitizeBudgetCap(data.budgetCap),
+          ageOrVibe: String(data.ageOrVibe || 'Thoughtful Holiday Recipient'),
+          hobbies: Array.isArray(data.hobbies) ? data.hobbies.map(String) : [],
+          monogram: sanitizeMonogram(data.monogram, name),
+          knitStyle: sanitizeKnitStyle(data.knitStyle),
+          primaryColor: sanitizeHexColor(data.primaryColor, '#9b2226'),
+          accentColor: sanitizeHexColor(data.accentColor, '#e9d8a6'),
+          cuffColor: sanitizeHexColor(data.cuffColor, DEFAULT_CUFF_COLOR),
+          ...(hasValidLoc
+            ? {
+                locationLabel: String(data.locationLabel).slice(0, 80),
+                lat: Number(data.lat),
+                lng: Number(data.lng),
+              }
+            : {}),
+        };
+      });
+      list.sort((a, b) => {
+        if (a.isYou !== b.isYou) return a.isYou ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+      onData(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    }
+  );
+}
+
+export function subscribePublicWishlists(
+  onData: (items: WishlistItem[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = 'wishlists';
+  const q = query(
+    collection(db, 'wishlists'),
+    where('isPublic', '==', true),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: WishlistItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        const ownerName = String(data.ownerName || 'Holiday Elf');
+        return {
+          id: d.id,
+          ownerUid: String(data.ownerUid || ''),
+          ownerName,
+          ownerPhotoUrl: String(data.ownerPhotoUrl || ''),
+          ownerMonogram: sanitizeMonogram(data.ownerMonogram, ownerName),
+          title: String(data.title || 'Holiday Wish'),
+          estimatedPrice: sanitizeBudgetCap(data.estimatedPrice),
+          category: String(data.category || 'Hobby Gem'),
+          note: String(data.note || ''),
+          noticedBy: String(data.noticedBy || ''),
+          noticedByUid: String(data.noticedByUid || ''),
+          gifted: Boolean(data.gifted),
+        };
+      });
+      onData(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped as Error);
+      }
+    }
+  );
+}
+
+export async function createWishlistItem(
+  account: UserAccount,
+  input: {
+    title: string;
+    estimatedPrice: number;
+    category: string;
+    note: string;
+  }
+): Promise<void> {
+  const newRef = doc(collection(db, 'wishlists'));
+  const path = `wishlists/${newRef.id}`;
+  const price = Math.min(Math.max(Math.round(Number(input.estimatedPrice || 10) * 100) / 100, 1), 500);
+  try {
+    await setDoc(newRef, {
+      ownerUid: account.uid,
+      ownerName: account.displayName.trim().slice(0, 60) || 'Holiday Elf',
+      ownerPhotoUrl: (account.photoUrl || '').trim().slice(0, 500),
+      ownerMonogram: sanitizeMonogram(account.monogram, account.displayName),
+      title: input.title.trim().slice(0, 120) || 'Cozy Holiday Wish',
+      estimatedPrice: price,
+      category: input.category.trim().slice(0, 40) || 'Hobby Gem',
+      note: input.note.trim().slice(0, 260),
+      isPublic: true,
+      noticedBy: '',
+      noticedByUid: '',
+      gifted: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleNoticeWishlistItem(
+  item: WishlistItem,
+  viewerUid: string,
+  viewerName: string
+): Promise<void> {
+  const path = `wishlists/${item.id}`;
+  const ref = doc(db, 'wishlists', item.id);
+  try {
+    if (!item.noticedByUid) {
+      await updateDoc(ref, {
+        noticedBy: viewerName.trim().slice(0, 60) || 'Secret Santa Elf',
+        noticedByUid: viewerUid,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (item.noticedByUid === viewerUid) {
+      await updateDoc(ref, {
+        noticedBy: '',
+        noticedByUid: '',
+        gifted: false,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleWishlistGifted(
+  itemId: string,
+  nextGifted: boolean
+): Promise<void> {
+  const path = `wishlists/${itemId}`;
+  try {
+    await updateDoc(doc(db, 'wishlists', itemId), {
+      gifted: Boolean(nextGifted),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteWishlistItem(itemId: string): Promise<void> {
+  const path = `wishlists/${itemId}`;
+  try {
+    await deleteDoc(doc(db, 'wishlists', itemId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function adminUpdateWishlistNotice(
+  itemId: string,
+  noticedBy: string,
+  noticedByUid: string,
+  gifted: boolean
+): Promise<void> {
+  const path = `wishlists/${itemId}`;
+  try {
+    await updateDoc(doc(db, 'wishlists', itemId), {
+      noticedBy: noticedBy.trim().slice(0, 60),
+      noticedByUid: noticedByUid.trim().slice(0, 128),
+      gifted: Boolean(gifted),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

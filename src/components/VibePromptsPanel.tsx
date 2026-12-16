@@ -8,6 +8,7 @@ interface VibePromptsPanelProps {
   onFilterByTag: (tag: string | null) => void;
   onSavePromptAnswer: (participantId: string, promptId: string, newAnswer: string) => void;
   onAddCustomPrompt: (participantId: string, prompt: string, answer: string) => void;
+  compact?: boolean;
 }
 
 export const VibePromptsPanel: React.FC<VibePromptsPanelProps> = ({
@@ -16,6 +17,7 @@ export const VibePromptsPanel: React.FC<VibePromptsPanelProps> = ({
   onFilterByTag,
   onSavePromptAnswer,
   onAddCustomPrompt,
+  compact = false,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftAnswer, setDraftAnswer] = useState('');
@@ -46,7 +48,9 @@ export const VibePromptsPanel: React.FC<VibePromptsPanelProps> = ({
   return (
     <section
       id="vibe-prompts"
-      className="bg-[#faf6ed] border border-[#ddd2bf] rounded-2xl p-6"
+      className={`bg-[#faf6ed] border border-[#ddd2bf] rounded-2xl ${
+        compact ? 'p-4 sm:p-5' : 'p-6'
+      }`}
     >
       <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#e8dfd0]">
         <div>
@@ -124,7 +128,11 @@ export const VibePromptsPanel: React.FC<VibePromptsPanelProps> = ({
         </form>
       )}
 
-      <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3.5">
+      <div
+        className={`mt-4 grid gap-3 ${
+          compact ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2 gap-3.5'
+        }`}
+      >
         {participant.vibePrompts.map((vp) => {
           const isEditing = editingId === vp.id;
           const isFiltered = activeTagFilter === vp.prompt;

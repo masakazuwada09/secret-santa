@@ -2,6 +2,11 @@ import React, { useState } from 'react';
 import { LogOut, Trash2, UserCheck, X } from 'lucide-react';
 import { BUDGET_PRESETS, BudgetCap, KnitStyle, UserAccount } from '../types';
 import { KNIT_STYLES, KNIT_SWATCHES } from '../data/defaultData';
+import {
+  applyDeterministicJitter,
+  resolveDefaultLocationForBrowser,
+  WORLD_CITY_PRESETS,
+} from '../data/worldLocations';
 import { StockingAvatar } from './StockingAvatar';
 import { AccountProfileInput } from '../firebase';
 
@@ -54,6 +59,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [accentColor, setAccentColor] = useState(
     initialProfile?.accentColor || KNIT_SWATCHES[0].accent
   );
+  const [defaultLoc] = useState(() =>
+    resolveDefaultLocationForBrowser(initialProfile?.uid || email || 'elf')
+  );
+  const [locationLabel, setLocationLabel] = useState(
+    initialProfile?.locationLabel || defaultLoc.locationLabel
+  );
+  const [lat, setLat] = useState<number>(initialProfile?.lat ?? defaultLoc.lat);
+  const [lng, setLng] = useState<number>(initialProfile?.lng ?? defaultLoc.lng);
 
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -80,6 +93,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         knitStyle,
         primaryColor,
         accentColor,
+        locationLabel,
+        lat,
+        lng,
       });
       if (mode === 'manage' && onClose) {
         onClose();
@@ -235,6 +251,42 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               className="w-full px-3 py-2 text-sm rounded-lg bg-[#f5efe2] border border-[#cfc2ab] text-[#16241c] focus:outline-none focus:border-[#1b4332]"
               required
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#3b473e] mb-1">
+              City / Region (World Stockings Map)
+            </label>
+            <select
+              value={locationLabel}
+              onChange={(e) => {
+                const val = e.target.value;
+                setLocationLabel(val);
+                const preset = WORLD_CITY_PRESETS.find((c) => c.label === val);
+                if (preset) {
+                  const jittered = applyDeterministicJitter(
+                    preset.lat,
+                    preset.lng,
+                    initialProfile?.uid || email || 'elf'
+                  );
+                  setLat(jittered.lat);
+                  setLng(jittered.lng);
+                } else {
+                  setLat(defaultLoc.lat);
+                  setLng(defaultLoc.lng);
+                }
+              }}
+              className="w-full px-3 py-2 text-sm rounded-lg bg-[#f5efe2] border border-[#cfc2ab] text-[#16241c] focus:outline-none focus:border-[#1b4332]"
+            >
+              {!WORLD_CITY_PRESETS.some((c) => c.label === locationLabel) && (
+                <option value={locationLabel}>{locationLabel}</option>
+              )}
+              {WORLD_CITY_PRESETS.map((city) => (
+                <option key={city.label} value={city.label}>
+                  {city.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
